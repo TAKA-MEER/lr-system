@@ -56,5 +56,22 @@ app.add_middleware(
 app.include_router(ws_router)
 app.include_router(api_router, prefix="/api")
 
+class NoCacheStaticFiles(StaticFiles):
+    """画面のファイルをブラウザにキャッシュさせない。
+
+    以前 localhost:8000 で別のアプリを開いていたブラウザは、そのページのキャッシュを持ったまま
+    If-Modified-Since 付きで問い合わせてくる。index.html の更新日時の方が古いと 304 が返り、
+    別アプリの画面が表示され続けるため、常に 200 で最新のファイルを返す。
+    """
+
+    def is_not_modified(self, response_headers, request_headers) -> bool:
+        return False
+
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+
 # 静的ファイル（index.html等）を最後にマウント
-app.mount("/", StaticFiles(directory="static", html=True), name="static")
+app.mount("/", NoCacheStaticFiles(directory="static", html=True), name="static")
