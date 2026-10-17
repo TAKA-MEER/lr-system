@@ -54,62 +54,58 @@
 
 ## 2. 初回セットアップ
 
-### 2-1. WSL2のメモリ設定
+> **普段の起動・停止はダブルクリックだけです**
+>
+> | 操作 | ファイル |
+> |------|----------|
+> | 起動 | フォルダ直下の **`起動.bat`** をダブルクリック |
+> | 停止 | フォルダ直下の **`停止.bat`** をダブルクリック |
+>
+> `起動.bat` は次の処理を自動で行い、完了するとブラウザで `http://localhost:8000` を開きます。
+> 1. Docker Desktop が起動していなければ起動する
+> 2. `.wslconfig`(WSL2のメモリ設定)が無ければ作成する
+> 3. コンテナを起動する(初回はビルド)
+> 4. AIモデル(`qwen3.5:9b`)が無ければダウンロードする
+> 5. 文字起こしモデルの読み込み完了を待つ(初回はダウンロード)
+>
+> 黒い画面に赤い「✖」が出た場合は、表示されたメッセージと[7. よくあるトラブル](#7-よくあるトラブル)を確認してください。
 
-Windowsのホームディレクトリに `.wslconfig` ファイルを作成します。
+### 2-1. 事前に必要なもの(PCごとに1回だけ)
 
-```
-C:\Users\<ユーザー名>\.wslconfig
-```
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) をインストールする(WSL2バックエンド)
+- NVIDIAドライバーを最新版にする
 
-```ini
-[wsl2]
-memory=12GB
-processors=8
-```
-
-作成後、PowerShellで WSL2 を再起動します。
-
-```powershell
-wsl --shutdown
-```
-
-### 2-2. Docker Desktopの設定確認
-
-Docker Desktop を起動し、以下を確認します。
+Docker Desktop の Settings で以下を確認します。
 
 - Settings → General → 「Use the WSL 2 based engine」が有効
 - Settings → Resources → WSL Integration → 使用するディストリビューションが有効
 
-### 2-3. システムの起動
+### 2-2. 初回起動
 
-PowerShell またはコマンドプロンプトで実行します。
+インターネットに接続した状態で **`起動.bat` をダブルクリック**します。
+
+初回は以下のダウンロードがあるため、合計で30分〜1時間程度かかります。完了後はオフラインでも動作します。
+
+| ダウンロード対象 | サイズ | 保存先 |
+|------------------|--------|--------|
+| アプリのコンテナ(CUDA・Pythonパッケージ) | 数GB | Dockerイメージ |
+| AIモデル `qwen3.5:9b` | 約6.6GB | Dockerボリューム `ollama-data` |
+| 文字起こしモデル faster-whisper large-v3 | 約3GB | `./models`(Git管理外) |
+
+途中で回線が切れた場合は、もう一度 `起動.bat` を実行すると続きから再開します。
+2回目以降はローカルのモデルだけを読み、1分程度で起動します。
+
+`起動.bat` が作成した `.wslconfig`(`C:\Users\<ユーザー名>\.wslconfig`、メモリ12GB)は、PCを再起動すると反映されます。
+
+### 2-3. コマンドで起動する場合(開発者向け)
 
 ```powershell
-cd minutes-system
-docker compose up --build
+docker compose up -d --build
+docker exec minutes-ollama ollama pull qwen3.5:9b   # 初回のみ
+docker compose logs -f minutes-app                   # 「Application startup complete.」で起動完了
 ```
 
-**初回起動時の注意**  
-文字起こしモデル(faster-whisper large-v3、約3GB)は `./models` に保存されます(Git管理外)。
-新しいPCの初回起動時は `minutes-app` が自動でダウンロードします(ログに「ローカルに無いためダウンロードします」と出ます)。
-2回目以降はローカルのモデルだけを読み、HuggingFaceへは通信しません。  
-
-Ollamaコンテナが `qwen3.5:9b`（約6.6GB）を自動ダウンロードします。  
-インターネット接続のある環境で実行してください。完了後はオフライン環境でも動作します。  
-ダウンロードには10〜30分程度かかります。
-
-### 2-4. 起動確認
-
-以下のログが表示されれば起動完了です。
-
-```
-minutes-app  | STTモデルを初期化中...
-minutes-app  | STTモデルの初期化完了
-minutes-app  | Application startup complete.
-```
-
-ブラウザで `http://localhost:8000` を開いて画面が表示されることを確認します。
+ブラウザで `http://localhost:8000` を開きます。停止は `docker compose stop` です。
 
 ---
 
@@ -634,6 +630,9 @@ http://localhost:8000/?role=bt&session=a3f9b2c
 
 ```
 minutes-system/
+├── 起動.bat                   ダブルクリックで起動(scripts/start.ps1 を実行)
+├── 停止.bat                   ダブルクリックで停止(scripts/stop.ps1 を実行)
+├── scripts/                   起動・停止の処理本体
 ├── docker-compose.yml         コンテナ定義・GPU設定・ボリュームマウント
 ├── .env.example               環境変数サンプル（HF_TOKENなど）
 │
@@ -669,7 +668,7 @@ minutes-system/
 │
 ├── ollama/
 │   ├── Dockerfile             ollama/ollamaベースイメージ
-│   └── entrypoint.sh          起動時にqwen3.5:9bを自動pull
+│   └── entrypoint.sh          (現在のdocker-compose.ymlでは未使用。モデル取得は起動.batが行う)
 │
 ├── output/                    生成済み議事録の保存先（ホストと共有）
 └── models/                    HuggingFaceキャッシュ（将来のモデル追加用）
