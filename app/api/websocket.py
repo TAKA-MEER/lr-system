@@ -159,9 +159,10 @@ class StreamClock:
     """1本のWebSocket接続の音声としての時刻。最初のチャンクの受信時刻からその長さを引いた時刻を
     録音開始時刻とし、以降はチャンクの長さを積み上げる"""
 
-    def __init__(self):
+    def __init__(self, nominal_seconds: float = 5.0):
         self.origin: float | None = None
         self.elapsed = 0.0
+        self.last_dur = nominal_seconds  # デコードに失敗したチャンクの長さとして使う
 
     def next(self, n_samples: int) -> tuple[float, float]:
         dur = n_samples / SAMPLE_RATE
@@ -169,7 +170,14 @@ class StreamClock:
             self.origin = time.time() - dur
         start = self.origin + self.elapsed
         self.elapsed += dur
+        self.last_dur = dur
         return start, start + dur
+
+    def skip(self):
+        """デコードできなかったチャンクの分だけ時刻を進める。進めないと、失敗するたびに
+        以降の音声の時刻がチャンク1個分ずつ実際より早くずれる(実機のBTで約3%のチャンクがデコードに失敗し、BTの時刻が
+        内蔵マイクより25秒遅れて全発言が client になった)"""
+        self.next(int(self.last_dur * SAMPLE_RATE))
 
 
 # ------------------------------------------------------------------
@@ -195,6 +203,7 @@ async def ws_bt(
                 continue
             pcm = await loop.run_in_executor(None, decoder.decode, data)
             if pcm is None:
+                clock.skip()
                 continue
             start, _ = clock.next(len(pcm))
             level = rms(pcm)
@@ -255,6 +264,7 @@ async def ws_internal(
 
             pcm = await loop.run_in_executor(None, decoder.decode, data)
             if pcm is None:
+                clock.skip()
                 continue
             chunk_start, chunk_end = clock.next(len(pcm))
 
