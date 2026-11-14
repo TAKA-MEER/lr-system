@@ -174,9 +174,9 @@ class StreamClock:
         return start, start + dur
 
     def skip(self):
-        """デコードできなかったチャンクの分だけ時刻を進める。進めないと、失敗するたびに
-        以降の音声の時刻がチャンク1個分ずつ実際より早くずれる(実機のBTで約3%のチャンクがデコードに失敗し、BTの時刻が
-        内蔵マイクより25秒遅れて全発言が client になった)"""
+        """変換できなかったチャンクの分だけ時刻を進める。進めないと、失敗するたびに以降の音声の
+        時刻がチャンク1個分ずつ実際より早くずれる(チャンクごとに変換していた頃、実機のBTで約3%の
+        チャンクが変換に失敗し、BTの時刻が内蔵マイクより25秒遅れて全発言が client になった)"""
         self.next(int(self.last_dur * SAMPLE_RATE))
 
 
@@ -205,6 +205,8 @@ async def ws_bt(
             if pcm is None:
                 clock.skip()
                 continue
+            if len(pcm) == 0:  # まだ変換結果が出ていない(次のチャンクと一緒に出てくる)
+                continue
             start, _ = clock.next(len(pcm))
             level = rms(pcm)
             # セッションがリセットで作り直されていても、常に現在のセッションに登録する
@@ -219,6 +221,7 @@ async def ws_bt(
     except Exception as e:
         logger.error(f"[BT] 例外: {e}")
     finally:
+        decoder.close()
         session.bt_ws = None
 
 
@@ -266,6 +269,8 @@ async def ws_internal(
             if pcm is None:
                 clock.skip()
                 continue
+            if len(pcm) == 0:  # まだ変換結果が出ていない(次のチャンクと一緒に出てくる)
+                continue
             chunk_start, chunk_end = clock.next(len(pcm))
 
             if not transcriber.is_loaded:
@@ -301,6 +306,7 @@ async def ws_internal(
             await asyncio.wait_for(finalizer, timeout=BT_WAIT_SECONDS + 5)
         except (asyncio.TimeoutError, Exception):
             finalizer.cancel()
+        decoder.close()
         session.internal_ws = None
 
 

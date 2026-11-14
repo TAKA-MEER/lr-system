@@ -1,5 +1,8 @@
 import logging
+import os
 import subprocess
+import threading
+import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -7,7 +10,6 @@ import torch
 from faster_whisper import WhisperModel
 from faster_whisper.utils import download_model
 
-from stt.ebml_utils import find_first_cluster_offset
 
 logger = logging.getLogger(__name__)
 
@@ -25,48 +27,100 @@ class Segment:
 class StreamDecoder:
     """1本のWebSocket接続(=1つのMediaRecorder)のWebM/Opusチャンク列を16kHzモノラルPCMに変換する。
 
-    MediaRecorderは最初のチャンクにだけWebMヘッダーを付けるため、2個目以降はヘッダーを前置して
-    ffmpegに渡す必要がある。ヘッダーは接続ごとに持つ(以前はTranscriber全体で1つだけ保存しており、
-    BTと内蔵マイク・前回の試験・リロード後の新しい録音で同じヘッダーを使い回していた)。
-    チャンクが新しいヘッダーで始まっていれば(録音のやり直し等)、そのヘッダーに置き換える。
+    接続ごとにffmpegを1つ起動し続け、届いたチャンクを順にそのまま流し込む。MediaRecorderの
+    5秒ごとのチャンクはWebMの区切り(Cluster)と揃っておらず、以前のようにチャンクごとに
+    「ヘッダー+チャンク」を別々に変換すると、実機で約3%のチャンクが変換に失敗して5秒が丸ごと消え、
+    成功したチャンクも境目の音声が欠けていた。続けて流し込めば区切りに関係なく欠けずに変換できる。
+
+    decode() はそれまでに変換できたPCMを返す(チャンクの最後の一部は次の呼び出しに回ることがある)。
+    まだ出力が無ければ長さ0の配列、変換できない状態(ヘッダー無し・ffmpeg停止)なら None を返す。
+    チャンクが新しいWebMヘッダーで始まっていれば(録音のやり直し等)、ffmpegを起動し直す。
     """
+
+    OUTPUT_IDLE_SEC = 0.1   # 出力がこの時間止まったら、そのチャンクの変換は終わったとみなす
+    OUTPUT_MAX_WAIT_SEC = 1.5
 
     def __init__(self, label: str = ""):
         self.label = label
-        self.header: bytes | None = None
+        self._proc: subprocess.Popen | None = None
+        self._buf = bytearray()
+        self._lock = threading.Lock()
+
+    def _start(self):
+        self.close()
+        self._buf = bytearray()
+        self._proc = subprocess.Popen(
+            ["ffmpeg", "-loglevel", "error", "-probesize", "32", "-analyzeduration", "0", "-fflags", "nobuffer",
+             "-i", "pipe:0", "-ar", str(SAMPLE_RATE), "-ac", "1", "-f", "s16le", "-flush_packets", "1", "pipe:1"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0,
+        )
+        proc, buf = self._proc, self._buf
+        threading.Thread(target=self._read_stdout, args=(proc, buf), daemon=True).start()
+        threading.Thread(target=self._read_stderr, args=(proc,), daemon=True).start()
+
+    def _read_stdout(self, proc: subprocess.Popen, buf: bytearray):
+        while True:
+            b = os.read(proc.stdout.fileno(), 65536)
+            if not b:
+                return
+            with self._lock:
+                buf.extend(b)
+
+    def _read_stderr(self, proc: subprocess.Popen):
+        for line in proc.stderr:
+            if getattr(proc, "closing", False):  # 停止時に途中で切れたデータについての警告は出さない
+                continue
+            logger.warning(f"[{self.label}] ffmpeg: {line.decode(errors='replace').strip()[:300]}")
+
+    def _take(self) -> np.ndarray:
+        with self._lock:
+            n = len(self._buf) // 2 * 2
+            out = bytes(self._buf[:n])
+            del self._buf[:n]
+        return np.frombuffer(out, dtype=np.int16)
 
     def decode(self, chunk: bytes) -> np.ndarray | None:
         if chunk.startswith(EBML_MAGIC):
-            offset = find_first_cluster_offset(chunk)
-            if offset is None:
-                logger.warning(f"[{self.label}] EBML解析失敗。フォールバックとして先頭5120バイトを使用")
-                offset = min(5120, len(chunk))
-            if self.header is not None:
+            if self._proc is not None:
                 logger.info(f"[{self.label}] 新しいWebMヘッダーを検出(録音の再開始)")
-            self.header = chunk[:offset]
-            data = chunk
-        elif self.header is None:
+            self._start()
+        elif self._proc is None:
             logger.warning(f"[{self.label}] ヘッダーのないチャンクを受信(先頭チャンクを取りこぼした可能性)")
             return None
-        else:
-            data = self.header + chunk
-        return _ffmpeg_to_pcm(data, self.label)
+        proc = self._proc
+        try:
+            proc.stdin.write(chunk)
+        except (BrokenPipeError, OSError):
+            logger.warning(f"[{self.label}] ffmpegが停止しています(returncode={proc.poll()})")
+            pcm = self._take()
+            self.close()
+            return pcm if len(pcm) else None
 
+        # このチャンクの変換結果が出そろうまで待つ(出力が OUTPUT_IDLE_SEC 止まるまで)
+        t0 = time.time()
+        last = -1
+        while time.time() - t0 < self.OUTPUT_MAX_WAIT_SEC:
+            time.sleep(0.05)
+            with self._lock:
+                cur = len(self._buf)
+            if cur == last and cur > 0 and time.time() - t0 >= self.OUTPUT_IDLE_SEC:
+                break
+            last = cur
+        return self._take()
 
-def _ffmpeg_to_pcm(data: bytes, label: str) -> np.ndarray | None:
-    try:
-        result = subprocess.run(
-            ["ffmpeg", "-y", "-loglevel", "error", "-i", "pipe:0", "-ar", str(SAMPLE_RATE), "-ac", "1",
-             "-f", "s16le", "pipe:1"],
-            input=data, capture_output=True, timeout=30,
-        )
-    except subprocess.TimeoutExpired:
-        logger.warning(f"[{label}] ffmpeg タイムアウト")
-        return None
-    if result.returncode != 0:
-        logger.warning(f"ffmpeg変換失敗: [{label}] returncode={result.returncode} stderr={result.stderr.decode()[:300]}")
-        return None
-    return np.frombuffer(result.stdout, dtype=np.int16)
+    def close(self):
+        proc, self._proc = self._proc, None
+        if proc is None:
+            return
+        proc.closing = True
+        try:
+            proc.stdin.close()
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
 
 
 # Whisperが雑音・無音から作りやすい定型文(学習データの動画字幕に由来するもの)。
@@ -180,4 +234,6 @@ class Transcriber:
         return " ".join(s.text for s in self.transcribe_pcm(pcm, vad_filter, vad_params)).strip()
 
     def reset_compat_stream(self):
+        if self._compat_decoder is not None:
+            self._compat_decoder.close()
         self._compat_decoder = None

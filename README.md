@@ -368,18 +368,13 @@ recorder.start(5000); // 5000ms = 5秒ごとにチャンクを送信
 ### ffmpeg による変換
 
 faster-whisper は WAV（PCM）形式を要求します。  
-ブラウザから送られてくる WebM/Opus を ffmpeg でリアルタイム変換します。
+ブラウザから送られてくる WebM/Opus を ffmpeg でリアルタイム変換します(`stt/transcriber.py` の `StreamDecoder`)。
 
-```python
-subprocess.run([
-    "ffmpeg", "-y",
-    "-i", "pipe:0",      # 標準入力から受け取る
-    "-ar", "16000",      # サンプリングレート 16kHz（Whisper推奨）
-    "-ac", "1",          # モノラル
-    "-f", "wav",
-    "pipe:1",            # 標準出力に出力
-], input=audio_bytes, capture_output=True)
-```
+WebSocket接続(BT・内蔵マイク)ごとに ffmpeg を1つ起動し続け、届いた5秒チャンクを順に標準入力へ流し込み、
+標準出力から 16kHz モノラルの PCM を受け取ります。MediaRecorder の5秒チャンクは WebM の区切り(Cluster)と
+揃っていないため、チャンクごとに別々に変換すると一部のチャンクが変換に失敗して5秒が丸ごと消えたり、
+境目の音声が欠けたりします(実機で約3%のチャンクが失敗)。続けて流し込めば区切りに関係なく欠けずに変換でき、
+変換できた音声の長さを積み上げた時刻で BT と内蔵マイクの音声を対応付けられます。
 
 ### VAD（音声区間検出）フィルター
 
@@ -649,9 +644,9 @@ minutes-system/
 │   │   └── routes.py          REST API（生成・DL・メタ情報登録）
 │   │
 │   ├── stt/
-│   │   ├── transcriber.py     faster-whisper ラッパー・ffmpeg変換
+│   │   ├── transcriber.py     faster-whisper ラッパー・ffmpeg変換(接続ごとに常駐)
 │   │   ├── speaker.py         BTマイクRMSによる話者判定
-│   │   └── ebml_utils.py      WebMヘッダーの正確な切り出し（EBML解析）
+│   │   └── ebml_utils.py      WebMの要素解析(現在アプリ本体では未使用)
 │   │
 │   ├── llm/
 │   │   ├── client.py          Ollama HTTP クライアント
