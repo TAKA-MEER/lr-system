@@ -46,3 +46,5 @@ llm:
 
 output:
   dir: /output
+  save_audio: false           # true: 文字起こし前の音声(16kHz PCM)と時刻を output/sessions/<セッションID>_{bt,internal}.* に
+                              # 保存する(話者判定・文字起こしの調整用。1時間で1チャンネル約115MB)

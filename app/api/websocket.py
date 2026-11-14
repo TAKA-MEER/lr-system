@@ -158,6 +158,28 @@ async def ensure_stt_loaded(app):
     await asyncio.get_running_loop().run_in_executor(None, transcriber.load)
 
 
+class AudioDump:
+    """調整用に、変換後の音声(16kHz int16 PCM)と各断片の開始時刻(音声としての時刻)を保存する
+    (output.save_audio)。<セッションID>_<bt|internal>.pcm に追記し、.idx.jsonl に {"t": 開始時刻, "n": サンプル数}"""
+
+    def __init__(self, session_id: str, role: str):
+        self.enabled = bool(((_config or {}).get("output") or {}).get("save_audio", False))
+        self.base = SESSION_DIR / f"{session_id}_{role}"
+
+    def write(self, pcm: np.ndarray, start: float):
+        if not self.enabled:
+            return
+        try:
+            SESSION_DIR.mkdir(parents=True, exist_ok=True)
+            with open(self.base.with_suffix(".pcm"), "ab") as f:
+                f.write(pcm.astype(np.int16).tobytes())
+            with open(self.base.with_suffix(".idx.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"t": start, "n": int(len(pcm))}) + "
+")
+        except OSError as e:
+            logger.error(f"音声の保存に失敗: {e}")
+
+
 class StreamClock:
     """1本のWebSocket接続の音声としての時刻。最初のチャンクの受信時刻からその長さを引いた時刻を
     録音開始時刻とし、以降はチャンクの長さを積み上げる"""
@@ -197,6 +219,7 @@ async def ws_bt(
     session.bt_ws = websocket
     decoder = StreamDecoder("BT")
     clock = StreamClock()
+    dump = AudioDump(session_id, "bt")
     loop = asyncio.get_running_loop()
     logger.info(f"[BT] 接続: {session_id}")
 
@@ -211,6 +234,7 @@ async def ws_bt(
             if len(pcm) == 0:  # まだ変換結果が出ていない(次のチャンクと一緒に出てくる)
                 continue
             start, _ = clock.next(len(pcm))
+            dump.write(pcm, start)
             level = rms(pcm)
             # セッションがリセットで作り直されていても、常に現在のセッションに登録する
             det = get_or_create_session(session_id).speaker_detector
@@ -252,6 +276,7 @@ async def ws_internal(
     }
     decoder = StreamDecoder("Internal")
     clock = StreamClock()
+    dump = AudioDump(session_id, "internal")
     loop = asyncio.get_running_loop()
     # 話者判定と送信は、BT音声の到着を待つことがあるため受信ループとは別のタスクで順番に行う
     queue: asyncio.Queue = asyncio.Queue()
@@ -304,6 +329,7 @@ async def ws_internal(
             if len(pcm) == 0:  # まだ変換結果が出ていない(次のチャンクと一緒に出てくる)
                 continue
             chunk_start, _ = clock.next(len(pcm))
+            dump.write(pcm, chunk_start)
             if len(pending) == 0:
                 pending_start = chunk_start
             buf = np.concatenate([pending, pcm])
@@ -362,7 +388,7 @@ async def _finalize_loop(websocket: WebSocket, session_id: str, queue: asyncio.Q
             sp = det.label(a, b)
             r = det.last_ratio
             logger.info(f"  話者判定 {sp} BT発話率={'なし' if r is None else f'{r:.2f}'} "
-                        f"BT到着済み={det.bt_covered_until - b:+.1f}s: {s.text[:20]}")
+                        f"BT到着済み={det.bt_covered_until - b:+.1f}s 区間=[{a:.2f}, {b:.2f}]: {s.text[:20]}")
             if groups and groups[-1][0] == sp:
                 groups[-1][1].append(s.text)
             else:
