@@ -171,11 +171,10 @@ class AudioDump:
             return
         try:
             SESSION_DIR.mkdir(parents=True, exist_ok=True)
-            with open(self.base.with_suffix(".pcm"), "ab") as f:
+            with open(f"{self.base}.pcm", "ab") as f:
                 f.write(pcm.astype(np.int16).tobytes())
-            with open(self.base.with_suffix(".idx.jsonl"), "a", encoding="utf-8") as f:
-                f.write(json.dumps({"t": start, "n": int(len(pcm))}) + "
-")
+            with open(f"{self.base}.idx.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps({"t": start, "n": int(len(pcm))}) + "\n")
         except OSError as e:
             logger.error(f"音声の保存に失敗: {e}")
 
