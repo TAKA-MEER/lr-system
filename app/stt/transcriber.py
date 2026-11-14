@@ -123,6 +123,32 @@ class StreamDecoder:
             proc.kill()
 
 
+CUT_MIN_GAP_MS = 250  # これ以上の無音を「話の切れ目」とみなす
+
+
+def find_cut(pcm: np.ndarray, vad_threshold: float = 0.3) -> int:
+    """文字起こしに回す長さ(サンプル数)を、話の切れ目(無音)で決める。
+
+    5秒ちょうどで切ると単語・数字の途中で切れ(「342」が「…7倍」「42」に、「62度」が「60℃」「2度」に分かれる)、
+    切れた箇所でWhisperが同じ言葉を繰り返すこともあった。末尾で話し続けていれば、最後の無音の位置で切り、
+    残りは次のチャンクと合わせて文字起こしする。
+    - 末尾が無音(または全体が無音): 全体を返す
+    - 末尾で話し続けていて、途中に無音がある: 最後の無音の中央
+    - 途中に無音が無い: 0(全体を次に回す。呼び出し側で長さの上限を設ける)
+    """
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    audio = pcm.astype(np.float32) / 32768.0
+    ts = get_speech_timestamps(audio, VadOptions(threshold=vad_threshold, min_speech_duration_ms=100,
+                                                 min_silence_duration_ms=CUT_MIN_GAP_MS, speech_pad_ms=0))
+    n = len(pcm)
+    gap = SAMPLE_RATE * CUT_MIN_GAP_MS // 1000
+    if not ts or n - ts[-1]["end"] >= gap:
+        return n
+    if len(ts) >= 2:
+        return (ts[-2]["end"] + ts[-1]["start"]) // 2
+    return 0
+
+
 # Whisperが雑音・無音から作りやすい定型文(学習データの動画字幕に由来するもの)。
 # 第2期試験で、工場騒音だけの区間から10分あたり600〜2400文字がこれらで埋まることを確認した
 HALLUCINATION_PHRASES = ("ご視聴ありがとうございました", "チャンネル登録", "高評価", "おやすみなさい",

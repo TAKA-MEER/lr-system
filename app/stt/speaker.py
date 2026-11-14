@@ -54,6 +54,7 @@ class SpeakerDetector:
         self._frame_t: deque[float] = deque()
         self._frame_db: deque[float] = deque()
         self.bt_connected = False
+        self.last_ratio: float | None = None
 
     # ------------------------------------------------------------------
     # BT側の入力
@@ -112,6 +113,7 @@ class SpeakerDetector:
         if self.method == "legacy":
             return self.get_speaker(a, b)
         r = self._active_ratio(a, b)
+        self.last_ratio = r  # ログ用(誤判定の調査)
         return "our_side" if r is not None and r > self.segment_active_ratio else "client"
 
     def get_speaker(self, start_time: float, end_time: float) -> str:

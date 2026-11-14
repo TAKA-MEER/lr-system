@@ -9,7 +9,9 @@ from typing import Dict, List, Optional
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
 from stt.speaker import SpeakerDetector
-from stt.transcriber import SAMPLE_RATE, StreamDecoder, rms
+import numpy as np
+
+from stt.transcriber import SAMPLE_RATE, StreamDecoder, find_cut, rms
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -18,6 +20,7 @@ router = APIRouter()
 SESSION_DIR = Path("/output/sessions")
 RECORDING_IDLE_SECONDS = 15.0  # 最後のチャンク受信からこの秒数を過ぎたら「録音中ではない」とみなす
 BT_WAIT_SECONDS = 6.0          # 内蔵マイクの区間に対応するBT音声の到着を待つ上限
+MAX_PENDING_SECONDS = 15.0     # 話の切れ目が見つからなくても、この長さで文字起こしに回す
 
 
 # ------------------------------------------------------------------
@@ -256,6 +259,32 @@ async def ws_internal(
 
     logger.info(f"[Internal] 接続: {session_id} vad_filter={vad_filter}")
     chunk_count = 0
+    # 話の切れ目まで文字起こしを待っている音声と、その開始時刻(音声としての時刻)
+    pending = np.zeros(0, dtype=np.int16)
+    pending_start = 0.0
+
+    async def transcribe(pcm: np.ndarray, start: float):
+        """pcm を文字起こしし、結果を話者判定のキューに入れる"""
+        if len(pcm) == 0:
+            return
+        if not transcriber.is_loaded:
+            if getattr(app.state, "generating", False):
+                logger.warning(f"[Internal] 議事録生成中のため文字起こしできません(チャンク#{chunk_count})")
+                await websocket.send_json({"type": "error", "message": "議事録生成中のため文字起こしを停止しています"})
+                return
+            await ensure_stt_loaded(app)
+        prompt = (cfg["stt"].get("initial_prompt") or "").format(
+            trial_name=get_or_create_session(session_id).meta.get("trial_name", ""))
+        try:
+            segments = await loop.run_in_executor(
+                None, transcriber.transcribe_pcm, pcm, vad_filter, vad_params, prompt)
+        except Exception as e:  # 1チャンクの失敗で録音全体を止めない
+            logger.error(f"[Internal] チャンク#{chunk_count} の文字起こしに失敗: {e}")
+            return
+        if not segments:
+            logger.info(f"[Internal] チャンク#{chunk_count}: 認識結果なし（空文字）")
+            return
+        await queue.put((chunk_count, start, start + len(pcm) / SAMPLE_RATE, segments))
 
     try:
         async for data in websocket.iter_bytes():
@@ -267,31 +296,28 @@ async def ws_internal(
 
             pcm = await loop.run_in_executor(None, decoder.decode, data)
             if pcm is None:
+                # 音声が途切れるので、待っていた分はここで文字起こしする
+                await transcribe(pending, pending_start)
+                pending = pending[:0]
                 clock.skip()
                 continue
             if len(pcm) == 0:  # まだ変換結果が出ていない(次のチャンクと一緒に出てくる)
                 continue
-            chunk_start, chunk_end = clock.next(len(pcm))
+            chunk_start, _ = clock.next(len(pcm))
+            if len(pending) == 0:
+                pending_start = chunk_start
+            buf = np.concatenate([pending, pcm])
 
-            if not transcriber.is_loaded:
-                if getattr(app.state, "generating", False):
-                    logger.warning(f"[Internal] 議事録生成中のため文字起こしできません(チャンク#{chunk_count})")
-                    await websocket.send_json({"type": "error", "message": "議事録生成中のため文字起こしを停止しています"})
+            cut = await loop.run_in_executor(None, find_cut, buf)
+            if cut == 0:
+                if len(buf) < MAX_PENDING_SECONDS * SAMPLE_RATE:
+                    pending = buf
                     continue
-                await ensure_stt_loaded(app)
-
-            prompt = (cfg["stt"].get("initial_prompt") or "").format(
-                trial_name=get_or_create_session(session_id).meta.get("trial_name", ""))
-            try:
-                segments = await loop.run_in_executor(
-                    None, transcriber.transcribe_pcm, pcm, vad_filter, vad_params, prompt)
-            except Exception as e:  # 1チャンクの失敗で録音全体を止めない
-                logger.error(f"[Internal] チャンク#{chunk_count} の文字起こしに失敗: {e}")
-                continue
-            if not segments:
-                logger.info(f"[Internal] チャンク#{chunk_count}: 認識結果なし（空文字）")
-                continue
-            await queue.put((chunk_count, chunk_start, chunk_end, segments))
+                cut = len(buf)
+            start = pending_start
+            pending = buf[cut:]
+            pending_start = start + cut / SAMPLE_RATE
+            await transcribe(buf[:cut], start)
         # iter_bytes() はクライアントの切断時に例外を出さずに終わる(以前は例外処理の中でしか録音中の
         # 状態を解除しておらず、「切断を検知できない」原因になっていた)
         logger.info(f"[Internal] 切断: {session_id}")
@@ -301,6 +327,10 @@ async def ws_internal(
     except Exception as e:
         logger.error(f"[Internal] 例外: {e}")
     finally:
+        try:
+            await transcribe(pending, pending_start)  # 録音停止時に残っている分
+        except Exception as e:
+            logger.error(f"[Internal] 残りの音声の文字起こしに失敗: {e}")
         await queue.put(None)
         try:
             await asyncio.wait_for(finalizer, timeout=BT_WAIT_SECONDS + 5)
@@ -330,6 +360,9 @@ async def _finalize_loop(websocket: WebSocket, session_id: str, queue: asyncio.Q
             a = chunk_start + s.start
             b = min(chunk_start + max(s.end, s.start + 0.1), chunk_end)
             sp = det.label(a, b)
+            r = det.last_ratio
+            logger.info(f"  話者判定 {sp} BT発話率={'なし' if r is None else f'{r:.2f}'} "
+                        f"BT到着済み={det.bt_covered_until - b:+.1f}s: {s.text[:20]}")
             if groups and groups[-1][0] == sp:
                 groups[-1][1].append(s.text)
             else:
