@@ -1,6 +1,6 @@
 # VOICEVOXクレジット表記
 
-`testing/`配下のシミュレーション試験（立会試験を模した台本の音声合成、
+`testing/`配下のシミュレーション試験（お立会試験を模した台本の音声合成、
 `testing/tts/generate_audio.py` / `testing/tts/voice_map.yaml`）では、
 [VOICEVOX](https://voicevox.hiroshiba.jp/)を用いて検証用の合成音声を作成している。
 本番のLRシステム（`app/`配下）自体はVOICEVOXを使用しない（音声合成は行わず、
@@ -25,7 +25,7 @@ VOICEVOXソフトウェア利用規約により、生成音声を利用する際
 
 ## 本試験での用途とクレジット
 
-上記4キャラクターの音声は、配電盤立会試験を模した台本（`scenario/script_v1.yaml`,
+上記4キャラクターの音声は、配電盤のお立会試験を模した台本（`scenario/script_v1.yaml`,
 `scenario/script_endurance.yaml`）の読み上げにのみ使用しており、生成音声そのものを
 公開・配布する用途ではなく、LRシステムのSTT/LLMパイプラインへの入力（検証用データ）
 として一時的に使用している。それでも、検証結果を含む資料（例:
