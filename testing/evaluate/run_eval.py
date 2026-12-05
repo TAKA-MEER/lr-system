@@ -1,5 +1,5 @@
 """
-results/<run_id>/ の成果物(transcript.json, minutes.docx, run_info.json)を
+results/<run_id>/ の成果物(transcript.json, minutes.xlsx(過去はminutes.docx), run_info.json)を
 scenario/script_v1.yaml, scenario/expected_minutes_v1.yaml, results/audio/timeline.json
 と突き合わせて評価し、eval_report.md を生成する。results/comparison.md にも追記する。
 
@@ -18,7 +18,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from minutes_metrics import evaluate_action_items, evaluate_discussions, evaluate_status_conflict, parse_minutes_docx
+from minutes_metrics import evaluate_action_items, evaluate_discussions, evaluate_status_conflict, find_minutes_file, parse_minutes_file
 from speaker_metrics import evaluate_speaker_accuracy
 from stt_metrics import build_hypothesis_text, build_reference_text, compute_cer
 
@@ -81,7 +81,7 @@ def main():
         )
 
     # ---- 議事録メトリクス ----
-    minutes = parse_minutes_docx(str(run_dir / "minutes.docx"))
+    minutes = parse_minutes_file(str(find_minutes_file(run_dir)))
     discussion_result = evaluate_discussions(expected["discussions"], minutes["discussions"])
     action_result = evaluate_action_items(expected["action_items"], minutes["action_items"])
     conflict_result = evaluate_status_conflict(expected["status_conflict_check"], minutes["discussions"])

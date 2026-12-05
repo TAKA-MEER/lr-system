@@ -1,9 +1,63 @@
-"""生成された議事録docxを解析し、正解データ(expected_minutes_v1.yaml)と突き合わせて
+"""生成された議事録(xlsx。過去の結果はdocx)を解析し、正解データ(expected_minutes_v1.yaml)と突き合わせて
 協議事項・アクションアイテムの再現率/正確性、状態矛盾解消の正しさを評価する。"""
-from docx import Document
+from pathlib import Path
+
+
+def find_minutes_file(run_dir: Path, stem: str = "minutes") -> Path | None:
+    """結果フォルダの議事録ファイルを返す(xlsx を優先し、過去の結果の docx も読む)"""
+    for ext in (".xlsx", ".docx"):
+        p = Path(run_dir) / f"{stem}{ext}"
+        if p.exists():
+            return p
+    return None
+
+
+def parse_minutes_file(path: str) -> dict:
+    """拡張子に応じて議事録 xlsx / docx を読む"""
+    if str(path).lower().endswith(".xlsx"):
+        return parse_minutes_xlsx(path)
+    return parse_minutes_docx(path)
+
+
+def parse_minutes_xlsx(path: str) -> dict:
+    """app/postprocess/formatter.py が出力する議事録xlsx(A〜E列)を読む"""
+    from openpyxl import load_workbook
+
+    ws = load_workbook(path, read_only=True).worksheets[0]
+    result = {"info": {}, "discussions": [], "action_items": []}
+
+    def s(v) -> str:
+        return "" if v is None else str(v).strip()
+
+    mode = None
+    for raw in ws.iter_rows(values_only=True):
+        r = [s(v) for v in (list(raw) + [None] * 5)[:5]]
+        if r[0] in ("試験名", "日時", "場所", "参加者"):
+            result["info"][r[0]] = r[1]
+            continue
+        if r[0] == "No" and r[1] == "議題":
+            mode = "discussions"
+            continue
+        if r[0] == "No" and r[1] == "対応内容":
+            mode = "action_items"
+            continue
+        if not r[0].isdigit():
+            mode = None
+            continue
+        if mode == "discussions":
+            result["discussions"].append(
+                {"topic": r[1], "client_request": r[2], "our_response": r[3], "status": r[4]}
+            )
+        elif mode == "action_items":
+            # 対応内容は B〜C 列の結合セル(値は B 列に入る)
+            result["action_items"].append({"content": r[1], "owner_label": r[3], "deadline": r[4]})
+
+    return result
 
 
 def parse_minutes_docx(path: str) -> dict:
+    from docx import Document
+
     doc = Document(path)
     result = {"info": {}, "discussions": [], "action_items": []}
 

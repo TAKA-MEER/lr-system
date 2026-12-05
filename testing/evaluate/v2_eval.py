@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from minutes_metrics import parse_minutes_docx  # noqa: E402
+from minutes_metrics import find_minutes_file, parse_minutes_file  # noqa: E402
 from v2_metrics import cer, score_minutes, summary_row, term_accuracy  # noqa: E402
 
 TESTING_DIR = Path(__file__).resolve().parent.parent
@@ -73,8 +73,9 @@ def main():
             ds.sort()
             rep["latency"] = {"median": statistics.median(ds), "p95": ds[int(0.95 * (len(ds) - 1))], "max": ds[-1],
                               "n": len(ds), "chunks_sent": len(lat["sent"])}
-    if (run_dir / "minutes.docx").exists():
-        m = parse_minutes_docx(str(run_dir / "minutes.docx"))
+    minutes_path = find_minutes_file(run_dir)
+    if minutes_path:
+        m = parse_minutes_file(str(minutes_path))
         rep["minutes"] = score_minutes(m, expected)
         since = str(int(info.get("restart_epoch", 0))) if info.get("restart_epoch") else "3h"
         r = subprocess.run(["docker", "logs", "--since", since, "minutes-app"], capture_output=True, timeout=60)

@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from api.websocket import any_recording, ensure_stt_loaded, get_or_create_session, get_session, reset_session
 from llm.client import OllamaClient
 from llm.pipeline import build_minutes
-from postprocess.formatter import generate_docx
+from postprocess.formatter import generate_xlsx
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -93,7 +93,7 @@ async def get_transcript(session_id: str):
 @router.post("/generate")
 async def generate_minutes(req: GenerateRequest, request: Request):
     """
-    議事録を生成してdocxファイルパスを返す。
+    議事録を生成してxlsxファイルパスを返す。
     STTモデルを解放してからLLMをロードする（VRAM管理）。
     """
     session = get_session(req.session_id)
@@ -144,13 +144,13 @@ async def _generate(session, request: Request):
         raise HTTPException(502, f"議事録の生成に失敗しました(文字起こしは保存されています。再度お試しください): {type(e).__name__}")
     logger.info(f"議事録生成の処理情報: {info}")
 
-    # ---- docx生成 ----
+    # ---- xlsx生成 ----
     output_dir = Path(cfg["output"]["dir"])
     output_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"議事録_{time.strftime('%Y%m%d_%H%M%S')}.docx"
+    filename = f"議事録_{time.strftime('%Y%m%d_%H%M%S')}.xlsx"
     output_path = output_dir / filename
 
-    generate_docx(minutes_json, str(output_path))
+    generate_xlsx(minutes_json, str(output_path))
     logger.info(f"議事録を生成しました: {output_path}")
 
     return {"status": "ok", "filename": filename, "parse_ok": info.get("stage2_parse_ok", True)}
@@ -158,12 +158,12 @@ async def _generate(session, request: Request):
 
 @router.get("/download/{filename}")
 async def download_minutes(filename: str):
-    """生成済みdocxをダウンロードする"""
+    """生成済みxlsxをダウンロードする"""
     import yaml
     with open("config/settings.yaml") as f:
         cfg = yaml.safe_load(f)
-    # 出力フォルダ直下の .docx 以外は返さない(../ 等によるフォルダ外のファイル取得を防ぐ)
-    if not re.fullmatch(r"[^/\\]+\.docx", filename) or filename.startswith("."):
+    # 出力フォルダ直下の .xlsx 以外は返さない(../ 等によるフォルダ外のファイル取得を防ぐ)
+    if not re.fullmatch(r"[^/\\]+\.xlsx", filename) or filename.startswith("."):
         raise HTTPException(400, "不正なファイル名です")
     file_path = Path(cfg["output"]["dir"]) / filename
     if not file_path.exists():
@@ -171,7 +171,7 @@ async def download_minutes(filename: str):
     return FileResponse(
         path=str(file_path),
         filename=filename,
-        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
 
 

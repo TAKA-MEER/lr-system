@@ -396,11 +396,12 @@ async def e15_meta_browser_order(clip: Clip) -> dict:
     g = http("POST", "/api/generate", json={"session_id": s}, timeout=1800)
     trial = None
     if g.status_code == 200:
-        from docx import Document
-        path = clip.work / "e15.docx"
-        path.write_bytes(http("GET", f"/api/download/{g.json()['filename']}").content)
-        doc = Document(str(path))
-        trial = next((r.cells[1].text for t in doc.tables for r in t.rows if r.cells[0].text == "試験名"), None)
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evaluate"))
+        from minutes_metrics import parse_minutes_file
+        filename = g.json()["filename"]
+        path = clip.work / f"e15{Path(filename).suffix}"
+        path.write_bytes(http("GET", f"/api/download/{filename}").content)
+        trial = parse_minutes_file(str(path))["info"].get("試験名")
     return {"meta_status": r_meta.status_code, "generate_status": g.status_code, "trial_name_in_minutes": trial,
             "judge": "OK" if trial and "XYZ" in trial else "NG"}
 

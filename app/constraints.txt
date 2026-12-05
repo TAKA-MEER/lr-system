@@ -7,6 +7,7 @@ certifi==2026.5.20
 charset-normalizer==3.4.7
 click==8.4.1
 ctranslate2==4.8.0
+et_xmlfile==2.0.0
 fastapi==0.115.0
 faster-whisper==1.0.3
 filelock==3.29.4
@@ -40,13 +41,13 @@ nvidia-nccl-cu12==2.20.5
 nvidia-nvjitlink-cu12==12.9.86
 nvidia-nvtx-cu12==12.1.105
 onnxruntime==1.27.0
+openpyxl==3.1.5
 packaging==26.2
 protobuf==7.35.1
 pydantic==2.8.2
 pydantic-settings==2.4.0
 pydantic_core==2.20.1
 Pygments==2.20.0
-python-docx==1.1.2
 python-dotenv==1.2.2
 PyYAML==6.0.2
 requests==2.32.3
