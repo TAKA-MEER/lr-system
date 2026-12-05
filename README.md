@@ -245,6 +245,12 @@ docker compose logs minutes-app
 docker compose logs minutes-ollama
 ```
 
+`起動.bat` でアプリが起動途中で停止すると、インターネット接続を確認したうえで「再ビルドしますか? (Y/N)」と尋ねます。
+`Y` を入力するとアプリのイメージを作り直して(数分〜30分)、もう一度起動を待ちます。
+`requirements.txt` を変更した後に `ModuleNotFoundError` が出る場合はこれで直ります。
+インターネットにつながっていないときは尋ねずに終了するので、接続してから実行し直してください。
+コマンドで再ビルドする場合は `docker compose up -d --build minutes-app` を実行します。
+
 `huggingface_hub.errors.LocalEntryNotFoundError: Cannot find an appropriate cached snapshot folder ...` が出る場合：
 文字起こしモデルが `./models` に無く、ダウンロードもできない状態です。インターネットに接続した状態で起動し直してください
 （環境変数 `HF_HUB_OFFLINE=1` を設定している場合は外してください）。

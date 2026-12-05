@@ -92,44 +92,90 @@ if (-not ($list | Select-String -SimpleMatch $model)) {
 Write-Ok "AIモデルの準備ができています"
 
 # 5. アプリの起動待ち(初回は文字起こしモデル約3GBのダウンロードがある)
+# 戻り値: "ok"(起動完了) / "crashed"(起動途中で停止) / "timeout"
+function Wait-AppReady {
+    $startRestarts = [int](docker inspect -f "{{.RestartCount}}" minutes-app 2>$null)
+    $waitStart = Get-Date
+    $deadline = $waitStart.AddMinutes(40)
+    $lastShown = ""
+    $spinner = "|/-\"
+    $tick = 0
+    while ($true) {
+        try {
+            $res = Invoke-WebRequest -Uri $HealthUrl -UseBasicParsing -TimeoutSec 3
+            if ($res.StatusCode -eq 200) { Write-Host ("`r" + " " * 70 + "`r") -NoNewline; return "ok" }
+        } catch { }
+
+        $restarts = [int](docker inspect -f "{{.RestartCount}}" minutes-app 2>$null)
+        if ($restarts -gt $startRestarts) {
+            Write-Host ""
+            docker compose logs --tail=30 minutes-app
+            return "crashed"
+        }
+        if ((Get-Date) -gt $deadline) { Write-Host ""; return "timeout" }
+
+        # 進み具合が分かるよう、アプリの最新ログ行(ブラウザのアクセスログは除く)を表示する
+        $line = docker logs --tail 5 minutes-app 2>&1 | ForEach-Object { "$_" } |
+            Where-Object { $_ -and $_ -notmatch '"(GET|POST|HEAD) ' } | Select-Object -Last 1
+        if ($line -and $line -ne $lastShown) {
+            $lastShown = $line
+            Write-Host ("`r" + " " * 70 + "`r") -NoNewline
+            Write-Host "  $lastShown" -ForegroundColor DarkGray
+        }
+
+        # 止まって見えないよう、経過時間を同じ行で更新し続ける
+        $elapsed = (Get-Date) - $waitStart
+        $mark = $spinner[$tick % $spinner.Length]
+        $tick++
+        Write-Host ("`r  {0} 待っています... 経過 {1:mm\:ss}(このままお待ちください)" -f $mark, $elapsed) -NoNewline -ForegroundColor Yellow
+        Start-Sleep -Seconds 2
+    }
+}
+
+# 再ビルドに必要なサイト(Pythonライブラリ取得元のPyPIと、Docker Hub)に届くかを確かめる。
+# 応答のステータスがエラー(Docker Hubは認証なしだと401)でも、返事が来ればつながっているとみなす
+function Test-Internet {
+    foreach ($url in @("https://pypi.org/simple/", "https://registry-1.docker.io/v2/")) {
+        try {
+            Invoke-WebRequest -Uri $url -Method Head -UseBasicParsing -TimeoutSec 10 | Out-Null
+        } catch {
+            if ($null -eq $_.Exception.Response) { return $false }
+        }
+    }
+    return $true
+}
+
 Write-Step "文字起こしモデルを読み込んでいます(初回はダウンロードで数分〜十数分かかります)"
-$startRestarts = [int](docker inspect -f "{{.RestartCount}}" minutes-app)
-$waitStart = Get-Date
-$deadline = $waitStart.AddMinutes(40)
-$lastShown = ""
-$spinner = "|/-\"
-$tick = 0
-while ($true) {
-    try {
-        $res = Invoke-WebRequest -Uri $HealthUrl -UseBasicParsing -TimeoutSec 3
-        if ($res.StatusCode -eq 200) { Write-Host ("`r" + " " * 70 + "`r") -NoNewline; break }
-    } catch { }
-
-    $restarts = [int](docker inspect -f "{{.RestartCount}}" minutes-app)
-    if ($restarts -gt $startRestarts) {
-        Write-Host ""
-        docker compose logs --tail=30 minutes-app
-        Fail "アプリが起動途中で停止しました。上のログを確認してください(README「7. よくあるトラブル」も参照)。"
+$result = Wait-AppReady
+if ($result -eq "crashed") {
+    # 必要なライブラリが変わったのにイメージが古いまま、などはイメージの作り直し(再ビルド)で直る。
+    # 再ビルドはインターネットが必要なため、つながっているときだけ尋ねる
+    Write-Host ""
+    Write-Host "✖ アプリが起動途中で停止しました(上のログを参照)。" -ForegroundColor Red
+    Write-Host "  インターネット接続を確認しています..."
+    if (-not (Test-Internet)) {
+        Fail "インターネットにつながっていないため、再ビルドできません。インターネットに接続してから、もう一度「起動.bat」を実行してください(README「7. よくあるトラブル」も参照)。"
     }
-    if ((Get-Date) -gt $deadline) {
-        Fail "40分たっても起動が完了しませんでした。docker compose logs minutes-app でログを確認してください。"
+    Write-Ok "インターネットにつながっています"
+    Write-Host "  アプリを作り直す(再ビルドする)と直る場合があります。数分〜30分程度かかります。"
+    $answer = Read-Host "  再ビルドしますか? (Y/N)"
+    if ($answer -notmatch '^\s*[Yy]') {
+        Fail "再ビルドを中止しました。上のログを確認してください(README「7. よくあるトラブル」も参照)。"
     }
-
-    # 進み具合が分かるよう、アプリの最新ログ行(ブラウザのアクセスログは除く)を表示する
-    $line = docker logs --tail 5 minutes-app 2>&1 | ForEach-Object { "$_" } |
-        Where-Object { $_ -and $_ -notmatch '"(GET|POST|HEAD) ' } | Select-Object -Last 1
-    if ($line -and $line -ne $lastShown) {
-        $lastShown = $line
-        Write-Host ("`r" + " " * 70 + "`r") -NoNewline
-        Write-Host "  $lastShown" -ForegroundColor DarkGray
+    Write-Step "アプリを再ビルドしています"
+    docker compose up -d --build minutes-app
+    if ($LASTEXITCODE -ne 0) {
+        Fail "再ビルドに失敗しました。上に表示されたエラーを確認してください。"
     }
-
-    # 止まって見えないよう、経過時間を同じ行で更新し続ける
-    $elapsed = (Get-Date) - $waitStart
-    $mark = $spinner[$tick % $spinner.Length]
-    $tick++
-    Write-Host ("`r  {0} 待っています... 経過 {1:mm\:ss}(このままお待ちください)" -f $mark, $elapsed) -NoNewline -ForegroundColor Yellow
-    Start-Sleep -Seconds 2
+    Write-Ok "再ビルドしました"
+    Write-Step "文字起こしモデルを読み込んでいます"
+    $result = Wait-AppReady
+    if ($result -eq "crashed") {
+        Fail "再ビルド後もアプリが起動途中で停止しました。上のログを確認してください(README「7. よくあるトラブル」も参照)。"
+    }
+}
+if ($result -eq "timeout") {
+    Fail "40分たっても起動が完了しませんでした。docker compose logs minutes-app でログを確認してください。"
 }
 Write-Ok "起動が完了しました"
 
