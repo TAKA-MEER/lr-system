@@ -93,6 +93,11 @@ button:disabled { opacity: .3; cursor: not-allowed; }
   padding: 12px 20px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
 }
 .generate-status { font-size: 0.8rem; color: var(--muted); font-family: var(--mono); }
+.fmt-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+.fmt-toggle button { border-radius: 0; padding: 9px 14px; background: var(--surface2); color: var(--muted); font-weight: 600; }
+.fmt-toggle button + button { border-left: 1px solid var(--border); }
+.fmt-toggle button.active { background: var(--accent); color: #fff; }
+.fmt-toggle button:disabled { opacity: .5; }
 
 /* ── Session ID ── */
 .session-id-row { display: flex; gap: 6px; align-items: center; }
@@ -138,13 +143,15 @@ let audioCtx  = null;
 let analyser  = null;
 let isRec     = false;
 let generatedFile = null;
+// 議事録の出力形式(xlsx / docx)。最後に選んだ形式をブラウザに覚えておく
+let minutesFormat = localStorage.getItem('minutesFormat') === 'docx' ? 'docx' : 'xlsx';
 
 // ================================================================
 // レンダリング
 // ================================================================
 document.addEventListener('DOMContentLoaded', () => {
   if (ROLE === 'bt') renderBt();
-  else renderInternal();
+  else { renderInternal(); setMinutesFormat(minutesFormat); }
 });
 
 // ----------------------------------------------------------------
@@ -270,6 +277,10 @@ function renderInternal() {
         </div>
 
         <div class="bottombar">
+          <span class="fmt-toggle" role="group" aria-label="議事録の出力形式">
+            <button type="button" data-fmt="xlsx" onclick="setMinutesFormat('xlsx')" aria-pressed="true" class="active">Excel</button>
+            <button type="button" data-fmt="docx" onclick="setMinutesFormat('docx')" aria-pressed="false">Word</button>
+          </span>
           <button class="btn-success" id="btnGenerate" onclick="generateMinutes()" disabled>📄 議事録を生成</button>
           <button class="btn-ghost"   id="btnDownload" onclick="downloadMinutes()" disabled>⬇ ダウンロード</button>
           <span class="generate-status" id="genStatus"></span>
@@ -350,6 +361,16 @@ function escHtml(s) {
   return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
+function setMinutesFormat(fmt) {
+  minutesFormat = fmt;
+  localStorage.setItem('minutesFormat', fmt);
+  document.querySelectorAll('.fmt-toggle button').forEach(b => {
+    const on = b.dataset.fmt === fmt;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', on);
+  });
+}
+
 async function generateMinutes() {
   document.getElementById('genStatus').textContent = '議事録を生成中...';
   document.getElementById('btnGenerate').disabled = true;
@@ -357,7 +378,7 @@ async function generateMinutes() {
     const resp = await fetch('/api/generate', {
       method: 'POST',
       headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ session_id: SESSION })
+      body: JSON.stringify({ session_id: SESSION, format: minutesFormat })
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
