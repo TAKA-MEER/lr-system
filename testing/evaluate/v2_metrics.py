@@ -62,7 +62,7 @@ def term_accuracy(terms: list[dict], hyp_text: str) -> dict:
 # ------------------------------------------------------------------
 
 def minutes_from_json(m: dict) -> dict:
-    """議事録JSON(LLM出力)を parse_minutes_docx と同じ形にそろえる"""
+    """議事録JSON(LLM出力)を parse_minutes_file と同じ形にそろえる"""
     ds = []
     for d in m.get("discussions", []) or []:
         if not isinstance(d, dict):

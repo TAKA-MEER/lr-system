@@ -192,10 +192,13 @@ BT画面の「録音開始」は文字起こしを消去しません。録音中
 ## 5. 議事録の生成とダウンロード
 
 1. 「停止」ボタンで録音を終了する
-2. メイン画面下部の「📄 議事録を生成」ボタンを押す
-3. 生成中はボタン横に進捗が表示される（LLM処理で2〜5分かかる場合があります）
-4. 完了後「⬇ ダウンロード」ボタンが有効になる
-5. ボタンを押すと `.docx` ファイルがダウンロードされる
+2. メイン画面下部の切り替えで出力形式（Excel / Word）を選ぶ（初期値はExcel。最後に選んだ形式をブラウザが覚えています）
+3. 「📄 議事録を生成」ボタンを押す
+4. 生成中はボタン横に進捗が表示される（LLM処理で2〜5分かかる場合があります）
+5. 完了後「⬇ ダウンロード」ボタンが有効になる
+6. ボタンを押すと、選んだ形式の `.xlsx`（Excel）または `.docx`（Word）ファイルがダウンロードされる
+
+※ 形式を変えて出し直す場合は、もう一度「議事録を生成」を押してください（LLM処理をやり直します）。
 
 生成されたファイルはコンテナ内の `/output/` フォルダにも保存されます。  
 ホスト側では `minutes-system/output/` から直接取得することもできます。
@@ -244,6 +247,12 @@ docker compose restart minutes-app
 docker compose logs minutes-app
 docker compose logs minutes-ollama
 ```
+
+`起動.bat` でアプリが起動途中で停止すると、インターネット接続を確認したうえで「再ビルドしますか? (Y/N)」と尋ねます。
+`Y` を入力するとアプリのイメージを作り直して(数分〜30分)、もう一度起動を待ちます。
+`requirements.txt` を変更した後に `ModuleNotFoundError` が出る場合はこれで直ります。
+インターネットにつながっていないときは尋ねずに終了するので、接続してから実行し直してください。
+コマンドで再ビルドする場合は `docker compose up -d --build minutes-app` を実行します。
 
 `huggingface_hub.errors.LocalEntryNotFoundError: Cannot find an appropriate cached snapshot folder ...` が出る場合：
 文字起こしモデルが `./models` に無く、ダウンロードもできない状態です。インターネットに接続した状態で起動し直してください
@@ -448,7 +457,7 @@ RMSが小さくなり、声が10dB小さいだけで全件 client になるな�
     ↓ LLM × 1回（JSONスキーマで出力を制約。失敗時は1回やり直し、それでも失敗したらStage1の結果を話題名で統合した議事録を出力する）
   最終議事録JSON
     ↓ formatter.py
-  議事録.docx
+  議事録.xlsx
 ```
 
 ### Stage 1 出力フォーマット（要点JSON）
@@ -655,7 +664,8 @@ minutes-system/
 │   │
 │   ├── postprocess/
 │   │   ├── chunker.py         文字起こしテキストの分割
-│   │   └── formatter.py       議事録JSON → docx 変換
+│   │   ├── formatter.py       議事録JSON → xlsx(Excel) 変換
+│   │   └── formatter_docx.py  議事録JSON → docx(Word) 変換
 │   │                          ★社内テンプレートへの差し替えはここ
 │   │
 │   └── static/
@@ -676,29 +686,28 @@ minutes-system/
 現在は `formatter.py` に一般的なフォーマットが実装されています。  
 社内テンプレートが決まったら以下の2つを変更します。
 
-### パターンA：docxテンプレートファイルを使う場合
+### パターンA：Excelテンプレートファイルを使う場合
 
 ```python
 # formatter.py を以下のように変更する
 
-from docx import Document
+from openpyxl import load_workbook
 
-def generate_docx(minutes: dict, output_path: str):
+def generate_xlsx(minutes: dict, output_path: str):
     # テンプレートを読み込む
-    doc = Document("postprocess/template.docx")
+    wb = load_workbook("postprocess/template.xlsx")
+    ws = wb.active
 
-    # テンプレート内のプレースホルダーを置換する
-    for paragraph in doc.paragraphs:
-        if "{{trial_name}}" in paragraph.text:
-            paragraph.text = paragraph.text.replace("{{trial_name}}", minutes["trial_name"])
-        # ... 他のフィールドも同様
-    
-    doc.save(output_path)
+    # テンプレート内の決まったセルに値を書き込む
+    ws["B3"] = minutes.get("trial_name", "")
+    # ... 他のフィールドも同様
+
+    wb.save(output_path)
 ```
 
 ### パターンB：フォーマットをコードで定義する場合
 
-`formatter.py` の `generate_docx` 関数を直接編集します。  
+`formatter.py` の `generate_xlsx` 関数を直接編集します。  
 テーブルの列構成・見出しの文言・フォントサイズなどはすべてコードで制御されています。
 
 変更が必要な主な箇所：
@@ -747,7 +756,7 @@ docker compose logs --tail=100 minutes-app
 | `話者判定: maxRMS=... → our_side` | 話者判定結果 |
 | `[our_side] 測定値は...` | 文字起こし結果と話者ラベル |
 | `Stage1 [1/3] 完了` | LLMのチャンク処理進捗 |
-| `docx 生成完了` | 議事録ファイルが正常に生成された |
+| `xlsx 生成完了` | 議事録ファイルが正常に生成された |
 | `ffmpeg stderr: ...` | 音声変換の警告（多少のエラーは正常）|
 
 ### DEBUGログを有効にする方法

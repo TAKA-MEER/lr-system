@@ -8,7 +8,7 @@
   3. internal_mix.wav / bt_mix.wav をWebM/Opusエンコード→Cluster境界で分割
   4. /ws/audio/internal と /ws/audio/bt に実時間ペースで同時注入
   5. /api/transcript のポーリングで文字起こしの安定を待つ
-  6. /api/generate → /api/download で議事録docxを取得
+  6. /api/generate → /api/download で議事録xlsxを取得
   7. results/<run_id>/ に成果物一式を保存
 
 使い方:
@@ -388,9 +388,9 @@ def _generate(base_url: str, session_id: str, run_dir: Path):
         filename = gen_result["filename"]
         resp = client.get(f"{base_url}/api/download/{filename}")
         resp.raise_for_status()
-        docx_path = run_dir / "minutes.docx"
-        docx_path.write_bytes(resp.content)
-        logger.info(f"議事録を保存しました: {docx_path}")
+        minutes_path = run_dir / f"minutes{Path(filename).suffix}"
+        minutes_path.write_bytes(resp.content)
+        logger.info(f"議事録を保存しました: {minutes_path}")
     return generate_duration, filename
 
 
