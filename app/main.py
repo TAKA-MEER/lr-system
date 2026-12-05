@@ -44,7 +44,7 @@ async def lifespan(app: FastAPI):
     transcriber.unload()
 
 
-app = FastAPI(title="立会試験議事録システム", lifespan=lifespan)
+app = FastAPI(title="お立会試験議事録システム", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,

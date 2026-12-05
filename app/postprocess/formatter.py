@@ -38,7 +38,7 @@ def generate_xlsx(minutes: dict, output_path: str):
     # ---- タイトル ----
     ws.merge_cells("A1:E1")
     c = ws["A1"]
-    c.value = "立 会 試 験  議 事 録"
+    c.value = "お 立 会 試 験  議 事 録"
     c.font = Font(name=FONT_NAME, size=16, bold=True, color=COLOR_HEADER)
     c.alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[1].height = 28

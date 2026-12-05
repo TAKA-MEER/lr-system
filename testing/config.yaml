@@ -1,4 +1,4 @@
-# 立会試験シミュレーション用の設定
+# お立会試験シミュレーション用の設定
 system:
   # Windows + Docker DesktopではPythonのasyncio(Proactorイベントループ)が"localhost"を
   # IPv6(::1)優先で解決し、フォワーディングされていないため接続がタイムアウトすることがある。

@@ -30,7 +30,7 @@ def generate_docx(minutes: dict, output_path: str):
     # ---- タイトル ----
     title_para = doc.add_paragraph()
     title_para.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    run = title_para.add_run("立 会 試 験  議 事 録")
+    run = title_para.add_run("お 立 会 試 験  議 事 録")
     run.bold = True
     run.font.size = Pt(16)
     run.font.color.rgb = COLOR_HEADER

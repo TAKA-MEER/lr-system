@@ -1,5 +1,5 @@
 """
-立会試験シミュレーションのメインオーケストレーター。
+お立会試験シミュレーションのメインオーケストレーター。
 
 流れ:
   1. minutes-appコンテナをrestart(Transcriber/_webm_headerとSpeakerDetectorの

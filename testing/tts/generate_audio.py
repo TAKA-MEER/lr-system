@@ -12,7 +12,7 @@ internal_mix.wav (両話者混合) と bt_mix.wav (BTイヤホン装着者の発
 
 台本のターンに任意で wait_seconds を指定すると、そのターンの発話直後(通常のturn_gap_secondsに
 加えて)に指定秒数分の無音を internal_mix / bt_mix 両方に挿入する。計測待ち・機器セットアップ・
-休憩など、実際の立会試験で発生する無音区間を表現するためのもの。
+休憩など、実際のお立会試験で発生する無音区間を表現するためのもの。
 """
 import argparse
 import io

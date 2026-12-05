@@ -29,7 +29,7 @@ function Test-DockerRunning {
 }
 
 Write-Host "=============================================="
-Write-Host "  立会試験 議事録システム 起動"
+Write-Host "  お立会試験 議事録システム 起動"
 Write-Host "=============================================="
 
 # 1. Docker Desktop
